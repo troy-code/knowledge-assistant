@@ -1,0 +1,15 @@
+# Secrets — never commit these
+.env
+
+# Python virtual environment (big, and rebuildable from requirements.txt)
+.venv/
+
+# Python cache files
+__pycache__/
+*.pyc
+
+# Mac Finder junk
+.DS_Store
+
+# Test/tool caches
+.pytest_cache/
