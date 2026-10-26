@@ -7,20 +7,12 @@ Usage:
 import argparse
 import sys
 
-import chromadb
 from chromadb.errors import NotFoundError
 
 from app.ingest import CHROMA_DIR, COLLECTION_NAME
+from app.retrieval import DEFAULT_TOP_K, retrieve
 
-TOP_K = 3
 PREVIEW_CHARS = 200
-
-
-def search(question: str, top_k: int = TOP_K) -> dict:
-    """Query the persistent Chroma collection and return the raw query result."""
-    client = chromadb.PersistentClient(path=str(CHROMA_DIR))
-    collection = client.get_collection(COLLECTION_NAME)
-    return collection.query(query_texts=[question], n_results=top_k)
 
 
 def main() -> None:
@@ -29,7 +21,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        results = search(args.question)
+        chunks = retrieve(args.question, top_k=DEFAULT_TOP_K)
     except NotFoundError:
         print(
             f"Collection '{COLLECTION_NAME}' not found at {CHROMA_DIR}. "
@@ -38,21 +30,14 @@ def main() -> None:
         )
         raise SystemExit(1)
 
-    documents = results["documents"][0]
-    metadatas = results["metadatas"][0]
-    distances = results["distances"][0]
-
-    if not documents:
+    if not chunks:
         print("No results found.")
         return
 
-    for rank, (text, metadata, distance) in enumerate(
-        zip(documents, metadatas, distances), start=1
-    ):
-        source = metadata.get("source", "?")
-        heading = metadata.get("heading") or "(no heading)"
-        preview = text[:PREVIEW_CHARS].replace("\n", " ")
-        print(f"{rank}. {source} — {heading} (distance: {distance:.4f})")
+    for rank, chunk in enumerate(chunks, start=1):
+        heading = chunk["heading"] or "(no heading)"
+        preview = chunk["text"][:PREVIEW_CHARS].replace("\n", " ")
+        print(f"{rank}. {chunk['source']} — {heading} (distance: {chunk['distance']:.4f})")
         print(f"   {preview}")
         print()
 

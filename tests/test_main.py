@@ -1,32 +1,130 @@
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import PROMPT_PATH, PROMPT_VERSION, app
 
 
-def test_ask_returns_answer_and_token_counts():
+def _mock_claude_response(text: str, model: str = "claude-haiku-5-5"):
     mock_text_block = MagicMock()
     mock_text_block.type = "text"
-    mock_text_block.text = "RAG combines retrieval with generation."
+    mock_text_block.text = text
 
     mock_response = MagicMock()
     mock_response.content = [mock_text_block]
-    mock_response.model = "claude-haiku-5-5"
+    mock_response.model = model
     mock_response.usage.input_tokens = 12
     mock_response.usage.output_tokens = 8
+    return mock_response
 
-    with patch("app.main.client.messages.create", return_value=mock_response) as mock_create:
+
+def test_ask_returns_answer_and_sources_for_retrieved_chunks():
+    mock_chunks = [
+        {
+            "text": "RAG combines retrieval with generation. " * 10,
+            "source": "rag-overview.md",
+            "heading": "What is RAG?",
+            "distance": 0.21,
+        },
+        {
+            "text": "Chunking splits documents before embedding.",
+            "source": "ingest-notes.md",
+            "heading": "Chunking",
+            "distance": 0.35,
+        },
+    ]
+    mock_response = _mock_claude_response("RAG combines retrieval with generation [1].")
+
+    with (
+        patch("app.main.retrieve", return_value=mock_chunks) as mock_retrieve,
+        patch("app.main.client.messages.create", return_value=mock_response) as mock_create,
+    ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "What is RAG?"})
 
     assert resp.status_code == 200
     data = resp.json()
-    assert data["answer"] == "RAG combines retrieval with generation."
+
+    assert data["answer"] == "RAG combines retrieval with generation [1]."
     assert data["model"] == "claude-haiku-5-5"
+    assert data["prompt_version"] == "answer_v1"
     assert data["input_tokens"] == 12
     assert data["output_tokens"] == 8
+
+    assert data["sources"] == [
+        {
+            "index": 1,
+            "filename": "rag-overview.md",
+            "heading": "What is RAG?",
+            "distance": 0.21,
+            "preview": mock_chunks[0]["text"][:200],
+        },
+        {
+            "index": 2,
+            "filename": "ingest-notes.md",
+            "heading": "Chunking",
+            "distance": 0.35,
+            "preview": mock_chunks[1]["text"][:200],
+        },
+    ]
+
+    mock_retrieve.assert_called_once_with("What is RAG?", top_k=5)
     mock_create.assert_called_once()
+
+    # The documents Claude was shown should be numbered to match the citation
+    # indices in `sources`, and carry each chunk's source + heading + text.
+    call_kwargs = mock_create.call_args.kwargs
+    user_message = call_kwargs["messages"][0]["content"]
+    assert '<document index="1">' in user_message
+    assert "<source>rag-overview.md — What is RAG?</source>" in user_message
+    assert '<document index="2">' in user_message
+    assert "<source>ingest-notes.md — Chunking</source>" in user_message
+
+
+def test_ask_loads_system_prompt_from_prompt_file():
+    expected_system_prompt = Path(PROMPT_PATH).read_text(encoding="utf-8")
+    mock_response = _mock_claude_response("An answer.")
+
+    with (
+        patch("app.main.retrieve", return_value=[]),
+        patch("app.main.client.messages.create", return_value=mock_response) as mock_create,
+    ):
+        client = TestClient(app)
+        resp = client.post("/ask", json={"question": "Anything?"})
+
+    assert resp.status_code == 200
+    assert resp.json()["prompt_version"] == PROMPT_VERSION
+
+    call_kwargs = mock_create.call_args.kwargs
+    assert call_kwargs["system"] == expected_system_prompt
+    # Sanity-check the prompt actually contains the behavior we rely on.
+    assert "I don’t know based on the available documents" in expected_system_prompt
+
+
+def test_ask_with_no_retrieved_chunks_returns_empty_sources():
+    mock_response = _mock_claude_response("I don’t know based on the available documents.")
+
+    with (
+        patch("app.main.retrieve", return_value=[]) as mock_retrieve,
+        patch("app.main.client.messages.create", return_value=mock_response) as mock_create,
+    ):
+        client = TestClient(app)
+        resp = client.post("/ask", json={"question": "What is the meaning of life?"})
+
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert data["answer"] == "I don’t know based on the available documents."
+    assert data["sources"] == []
+
+    mock_retrieve.assert_called_once_with("What is the meaning of life?", top_k=5)
+    # Claude should still be called, just with a "no documents" notice instead
+    # of any <document> blocks, so it can produce the documented fallback text.
+    call_kwargs = mock_create.call_args.kwargs
+    user_message = call_kwargs["messages"][0]["content"]
+    assert "No relevant documents were found." in user_message
+    assert "<document" not in user_message
 
 
 def test_ask_returns_502_when_response_has_no_text_block():
@@ -34,7 +132,10 @@ def test_ask_returns_502_when_response_has_no_text_block():
     mock_response.content = []  # no text block, e.g. a tool-only or empty response
     mock_response.stop_reason = "max_tokens"
 
-    with patch("app.main.client.messages.create", return_value=mock_response):
+    with (
+        patch("app.main.retrieve", return_value=[]),
+        patch("app.main.client.messages.create", return_value=mock_response),
+    ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "What is RAG?"})
 

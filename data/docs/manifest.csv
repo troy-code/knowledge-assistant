@@ -1,0 +1,45 @@
+filename,title,source_url,topic,classification
+Allocadia.md,Allocadia,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/allocadia/,marketing-analytics,restricted
+Demand generation dashboard.md,Demand Generation Dashboard,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/dashboards/demand-generation-dashboard/,marketing-analytics,internal
+Enterprise Data Team.md,Enterprise Data Team,https://handbook.gitlab.com/handbook/enterprise-data/,data-team-org,public
+Marketing Analytics Analytics Engineering.md,Marketing Analytics - Analytics Engineering,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/marketing-analytics-engineering/,marketing-analytics,internal
+Marketing Analytics Overview.md,Marketing Analytics,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/,marketing-analytics,public
+Marketing analytics dashboards.md,Marketing Dashboards,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/dashboards/,marketing-analytics,internal
+Marketing analytics data sfdc.md,Marketing Analytics Data - SFDC Models,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/marketing-analytics-data/marketing-analytics-data-sfdc/,marketing-analytics,restricted
+analytics-engineering-org.md,Analytics Engineering at GitLab,https://handbook.gitlab.com/handbook/enterprise-data/organization/analytics-engineering/,data-team-org,internal
+analytics-org.md,Data Analytics at GitLab,https://handbook.gitlab.com/handbook/enterprise-data/organization/analytics/,data-team-org,internal
+aws-guide.md,AWS Data Team Guide,https://handbook.gitlab.com/handbook/enterprise-data/platform/aws-guide/,data-platform,restricted
+calendar.md,Data Team Calendar - Meetings,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/calendar/,data-team-process,internal
+data governance.md,Data Governance,https://handbook.gitlab.com/handbook/enterprise-data/data-governance/,data-governance,restricted
+data-development.md,Data Development,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/data-development/,data-team-process,internal
+data-for-product-managers.md,Data For Product Managers,https://handbook.gitlab.com/handbook/enterprise-data/organization/programs/data-for-product-managers/,data-team-org,public
+data-management.md,Data Team Data Management Page,https://handbook.gitlab.com/handbook/enterprise-data/data-governance/data-management/,data-governance,restricted
+data-planning.md,Data Team - Planning Process,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/planning/,data-team-process,internal
+data-platform-vision.md,Data Team Platform,https://handbook.gitlab.com/handbook/enterprise-data/platform/,data-platform,internal
+data-quality-program.md,Data Quality Program,https://handbook.gitlab.com/handbook/enterprise-data/data-governance/data-quality-program/,data-governance,internal
+data-quality.md,Data Quality,https://handbook.gitlab.com/handbook/enterprise-data/data-governance/data-quality/,data-governance,internal
+data-science-org.md,Data Science Handbook,https://handbook.gitlab.com/handbook/enterprise-data/organization/data-science/,data-team-org,internal
+data-steering.md,Data Steering Committee at GitLab,https://handbook.gitlab.com/handbook/enterprise-data/organization/data-steering/,data-team-org,internal
+data-stewardship-practices.md,Data Stewardship Practices,https://handbook.gitlab.com/handbook/enterprise-data/data-governance/data-stewardship-practices/,data-governance,restricted
+data-team-organization.md,Data Team Organization,https://handbook.gitlab.com/handbook/enterprise-data/organization/,data-team-org,public
+dbt-change-workflow.md,dbt Change Workflow,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/dbt-change-workflow/,data-team-process,internal
+dbt-guide.md,dbt Guide,https://handbook.gitlab.com/handbook/enterprise-data/platform/dbt-guide/,data-platform,public
+engineering-org.md,Data Platform at GitLab,https://handbook.gitlab.com/handbook/enterprise-data/organization/engineering/,data-team-org,internal
+enterprise-data-catalogue.md,Enterprise Data Catalog,https://handbook.gitlab.com/handbook/enterprise-data/data-governance/enterprise-data-catalog/,data-governance,internal
+functional-analytics-center-of-excellence.md,Functional Analytics Center of Excellence,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/functional-analytics-center-of-excellence/,data-team-process,internal
+google analytics 4.md,Google Analytics 4,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/google-analytics-4/,marketing-analytics,internal
+google tag manager.md,Google Tag Manager,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/google-tag-manager/,marketing-analytics,internal
+guide-preparing-your-mr.md,Preparing Your MR for Merging,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/practical-guide/preparing-your-mr/,data-team-process,internal
+how-we-work.md,Data Team - How We Work,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/,data-team-process,internal
+incident-management.md,Data Team Incident Management,https://handbook.gitlab.com/handbook/enterprise-data/data-governance/incident-management/,data-governance,restricted
+learning-library.md,Data Team Learning and Resources,https://handbook.gitlab.com/handbook/enterprise-data/organization/learning-library/,data-team-org,public
+marketing analytics data l2r.md,Marketing Analytics Data - L2R Models,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/marketing-analytics-data/marketing-analytics-data-l2r/,marketing-analytics,restricted
+marketing analytics data.md,Marketing Analytics Data Overview and General Information,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/marketing-analytics-data/,marketing-analytics,internal
+marketing analytics persona mapping.md,Marketing Persona Mapping,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/persona-mapping/,marketing-analytics,internal
+marketing metrics.md,Marketing Metrics,https://handbook.gitlab.com/handbook/enterprise-data/marketing-analytics/marketing-metrics/,marketing-analytics,internal
+mr-review.md,Merge Request Roles and Responsibilities,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/mr-review/,data-team-process,internal
+new-data-source.md,New Data Source,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/new-data-source/,data-team-process,internal
+org-principles.md,Enterprise Data & Insights Team Operating Principles,https://handbook.gitlab.com/handbook/enterprise-data/organization/principles/,data-team-org,public
+sql-style-guide.md,SQL Style Guide,https://handbook.gitlab.com/handbook/enterprise-data/platform/sql-style-guide/,data-platform,public
+top-ci-jobs.md,CI Jobs You Should Know About on Any MR,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/practical-guide/top-ci-jobs/,data-team-process,internal
+web-ide.md,Working in the GitLab Web IDE,https://handbook.gitlab.com/handbook/enterprise-data/how-we-work/practical-guide/web-ide/,data-team-process,internal
