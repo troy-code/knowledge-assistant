@@ -1,0 +1,5 @@
+what does GA4 do in our system? - should discuss event tracking 
+What are the current IRS limits for 401k contributions? - should not know the answer to this
+What is the purpose of analytics?
+How are the SFDC marketing models structured?"
+What BI tool do we use? - "answer is Tableau"
