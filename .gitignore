@@ -16,3 +16,6 @@ __pycache__/
 
 # Chroma vector store (rebuildable via `python -m app.ingest`)
 data/chroma/
+
+# SQLite metadata store (rebuilt from data/docs/manifest.csv via `python -m app.ingest`)
+data/app.db

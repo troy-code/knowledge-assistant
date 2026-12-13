@@ -7,20 +7,22 @@ A small RAG (retrieval-augmented generation) app that answers questions over a f
 ```
 app/
   chunking.py    Pure functions: split markdown by heading, then into overlapping size-bounded chunks
+  db.py          SQLite store (data/app.db): documents table loaded from data/docs/manifest.csv
   ingest.py      `python -m app.ingest`: data/docs/*.md|*.txt -> chunks -> Chroma (upsert)
   retrieval.py   retrieve(question, top_k): query Chroma, return plain dicts
   search.py      `python -m app.search "question"`: CLI for inspecting retrieval alone
   main.py        FastAPI app; POST /ask = retrieve top 5 -> prompt Claude -> answer + sources
 data/docs/       Source handbook pages (markdown) + manifest.csv (title, URL, topic, classification)
 data/chroma/     Persistent Chroma store (gitignored; rebuilt by ingestion)
+data/app.db      SQLite document metadata (gitignored; rebuilt by ingestion)
 prompts/         System prompts, versioned by filename (answer_v1.txt)
 tests/           pytest suite + test_questions.txt (manual questions with expected behavior)
 hello_claude.py  Standalone first Claude API call; not part of the app
 ```
 
 How the pieces connect:
-- Ingestion: `load_documents` -> `chunk_document` (heading split, then 1000-char chunks with 150-char overlap) -> `collection.upsert` with ids `"{filename}::{chunk_index}"` and metadata `source`, `heading`, `chunk_index`. Embeddings come from Chroma's default embedding function, at both ingest and query time.
-- Answering: `retrieve` -> `format_documents` wraps chunks in numbered `<document index="N">` blocks -> `client.messages.create` with the system prompt from `prompts/` -> `AskResponse` (answer, sources, model, prompt_version, token counts).
+- Ingestion: `db.load_manifest` replaces the `documents` table from `manifest.csv` -> `load_documents` -> `chunk_document` (heading split, then 1000-char chunks with 150-char overlap) -> `collection.upsert` with ids `"{filename}::{chunk_index}"` and metadata `source`, `heading`, `chunk_index`, plus the document's `title`, `source_url`, `topic` and `classification`. Embeddings come from Chroma's default embedding function, at both ingest and query time.
+- Answering: `retrieve` -> `format_documents` wraps chunks in numbered `<document index="N">` blocks -> `client.messages.create` with the system prompt from `prompts/` -> `AskResponse` (answer, sources with `source_url` and `classification`, model, prompt_version, token counts).
 
 ## Running it
 
@@ -36,7 +38,7 @@ pip install -r requirements.txt
 ANTHROPIC_API_KEY=...
 CLAUDE_MODEL=claude-haiku-5-5   # optional; this is the default
 
-# Build or refresh the vector store (required before search or /ask)
+# Build or refresh the metadata DB and vector store (required before search or /ask)
 python -m app.ingest
 
 # Check retrieval without calling Claude
@@ -62,11 +64,12 @@ Ingestion upserts and never deletes. After removing or shortening a doc in `data
 - **Tests mock external services.** Endpoint tests patch `app.main.retrieve` and `app.main.client.messages.create`; they must not hit Chroma or the Claude API. Test names describe behavior (`test_ask_returns_502_when_response_has_no_text_block`). Add a test with any behavior change in `chunking.py` or `main.py`.
 - **Style:** type hints on function signatures, modern syntax (`list[dict]`, `str | None`), and docstrings that explain behavior and edge cases. Modules with a CLI document their usage (`python -m app.<module>`) in the module docstring.
 - **Models:** the default model is set via `CLAUDE_MODEL` in `main.py`. Use current Claude model IDs (for example `claude-haiku-5-5`, `claude-sonnet-5-5`).
-- **Never commit** `.env`, `.venv/` or `data/chroma/`.
+- **Classification fails closed.** Valid values are exactly `public`, `internal` and `restricted` (`db.VALID_CLASSIFICATIONS`); anything else raises `ValueError` and nothing is written. A doc file missing from the manifest is ingested as `restricted` with a printed warning, and retrieved chunks with no classification are reported as `restricted`. Add every new doc to `manifest.csv`.
+- **Never commit** `.env`, `.venv/`, `data/chroma/` or `data/app.db`.
 
 ## Known gaps
 
-- `data/docs/manifest.csv` isn't read by any code yet. Titles, URLs and classification (including "restricted") are not stored in the chunk metadata or used for filtering.
+- Classification is stored and reported in `/ask` sources, but nothing filters on it yet: restricted chunks are still retrieved and sent to Claude.
 - There's no relevance cutoff: `/ask` always sends the top 5 chunks, and refusing off-topic questions depends entirely on the prompt.
 - `/ask` returns a 500 if the Chroma collection doesn't exist yet. Run ingestion first.
 - `tests/test_questions.txt` is a list of questions to check by hand, not an automated test.

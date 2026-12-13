@@ -32,6 +32,8 @@ class SourceInfo(BaseModel):
     index: int
     filename: str
     heading: str
+    source_url: str
+    classification: str
     distance: float
     preview: str
 
@@ -93,6 +95,8 @@ def ask(request: AskRequest) -> AskResponse:
             index=index,
             filename=chunk["source"],
             heading=chunk["heading"],
+            source_url=chunk["source_url"],
+            classification=chunk["classification"],
             distance=chunk["distance"],
             preview=chunk["text"][:PREVIEW_CHARS],
         )
