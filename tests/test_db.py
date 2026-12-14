@@ -59,3 +59,28 @@ def test_invalid_classification_in_stored_metadata_raises_at_ingest():
     }
     with pytest.raises(ValueError, match="secret"):
         build_chunk_records([("a.md", "body")], doc_metadata)
+
+
+def test_role_classification_mapping():
+    assert db.ROLE_CLASSIFICATIONS == {
+        "guest": ("public",),
+        "analyst": ("public", "internal"),
+        "data_steward": ("public", "internal", "restricted"),
+    }
+    assert db.allowed_classifications("guest") == ["public"]
+    assert db.allowed_classifications("analyst") == ["public", "internal"]
+    assert db.allowed_classifications("data_steward") == ["public", "internal", "restricted"]
+
+
+def test_unknown_role_has_no_access():
+    with pytest.raises(ValueError, match="admin"):
+        db.allowed_classifications("admin")
+
+
+def test_connect_seeds_demo_users(tmp_path):
+    conn = db.connect(tmp_path / "app.db")
+
+    assert db.get_user(conn, "guest_user")["role"] == "guest"
+    assert db.get_user(conn, "analyst_user")["role"] == "analyst"
+    assert db.get_user(conn, "steward_user")["role"] == "data_steward"
+    assert db.get_user(conn, "nobody") is None

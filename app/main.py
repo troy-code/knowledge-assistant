@@ -1,11 +1,13 @@
 import os
 import pathlib
+from typing import Annotated
 
 from anthropic import Anthropic
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
+from app import db
 from app.retrieval import retrieve
 
 load_dotenv()
@@ -41,6 +43,8 @@ class SourceInfo(BaseModel):
 class AskResponse(BaseModel):
     answer: str
     sources: list[SourceInfo]
+    user_id: str
+    role: str
     model: str
     prompt_version: str
     input_tokens: int
@@ -70,9 +74,30 @@ def format_documents(chunks: list[dict]) -> str:
     return "\n".join(blocks)
 
 
+def get_current_user(x_user_id: Annotated[str | None, Header()] = None) -> dict:
+    """Resolve the X-User-Id header to a user row from the database.
+
+    The role always comes from the users table, never from the request.
+    Raises 401 if the header is missing or names no known user.
+    """
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="Missing X-User-Id header")
+
+    conn = db.connect()
+    try:
+        user = db.get_user(conn, x_user_id)
+    finally:
+        conn.close()
+
+    if user is None:
+        raise HTTPException(status_code=401, detail="Unknown user")
+    return user
+
+
 @app.post("/ask", response_model=AskResponse)
-def ask(request: AskRequest) -> AskResponse:
-    chunks = retrieve(request.question, top_k=TOP_K)
+def ask(request: AskRequest, user: Annotated[dict, Depends(get_current_user)]) -> AskResponse:
+    allowed = db.allowed_classifications(user["role"])
+    chunks = retrieve(request.question, allowed, top_k=TOP_K)
 
     user_content = f"{format_documents(chunks)}\n\nQuestion: {request.question}"
 
@@ -106,6 +131,8 @@ def ask(request: AskRequest) -> AskResponse:
     return AskResponse(
         answer=text_block.text,
         sources=sources,
+        user_id=user["user_id"],
+        role=user["role"],
         model=response.model,
         prompt_version=PROMPT_VERSION,
         input_tokens=response.usage.input_tokens,

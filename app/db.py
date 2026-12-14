@@ -1,8 +1,13 @@
-"""SQLite store for per-document metadata loaded from data/docs/manifest.csv.
+"""SQLite store for document metadata and users.
 
 The documents table holds one row per source file (filename, title,
-source_url, topic, classification). app/ingest.py reloads it on every run and
-copies these fields onto each chunk's Chroma metadata.
+source_url, topic, classification), loaded from data/docs/manifest.csv.
+app/ingest.py reloads it on every run and copies these fields onto each
+chunk's Chroma metadata.
+
+The users table maps a user_id to a role, and ROLE_CLASSIFICATIONS maps each
+role to the document classifications it may retrieve. Demo users are seeded
+whenever the database is opened.
 """
 
 import csv
@@ -18,6 +23,20 @@ DEFAULT_CLASSIFICATION = "restricted"
 
 MANIFEST_COLUMNS = ("filename", "title", "source_url", "topic", "classification")
 
+# The single source of truth for access control: which classifications each
+# role may retrieve. A role not listed here has no access.
+ROLE_CLASSIFICATIONS: dict[str, tuple[str, ...]] = {
+    "guest": ("public",),
+    "analyst": ("public", "internal"),
+    "data_steward": ("public", "internal", "restricted"),
+}
+
+DEMO_USERS = (
+    {"user_id": "guest_user", "display_name": "Guest User", "role": "guest"},
+    {"user_id": "analyst_user", "display_name": "Analyst User", "role": "analyst"},
+    {"user_id": "steward_user", "display_name": "Steward User", "role": "data_steward"},
+)
+
 _CREATE_DOCUMENTS_SQL = """
 CREATE TABLE IF NOT EXISTS documents (
     filename TEXT PRIMARY KEY,
@@ -29,14 +48,58 @@ CREATE TABLE IF NOT EXISTS documents (
 )
 """
 
+_CREATE_USERS_SQL = """
+CREATE TABLE IF NOT EXISTS users (
+    user_id TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    role TEXT NOT NULL
+)
+"""
 
-def connect(db_path: pathlib.Path = DB_PATH) -> sqlite3.Connection:
-    """Open the SQLite database at db_path, creating the documents table if needed."""
+
+def connect(db_path: pathlib.Path | None = None) -> sqlite3.Connection:
+    """Open the SQLite database, creating tables and seeding demo users if needed.
+
+    db_path defaults to DB_PATH, looked up at call time so tests can point the
+    app at a temporary database by patching db.DB_PATH.
+    """
+    db_path = db_path or DB_PATH
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
-    conn.execute(_CREATE_DOCUMENTS_SQL)
+    with conn:
+        conn.execute(_CREATE_DOCUMENTS_SQL)
+        conn.execute(_CREATE_USERS_SQL)
+        seed_demo_users(conn)
     return conn
+
+
+def allowed_classifications(role: str) -> list[str]:
+    """Return the classifications role may retrieve; raise ValueError for an unknown role."""
+    if role not in ROLE_CLASSIFICATIONS:
+        raise ValueError(
+            f"Unknown role {role!r}; expected one of {', '.join(ROLE_CLASSIFICATIONS)}"
+        )
+    return list(ROLE_CLASSIFICATIONS[role])
+
+
+def seed_demo_users(conn: sqlite3.Connection) -> None:
+    """Insert the demo users if they aren't already present (existing rows are left alone)."""
+    for user in DEMO_USERS:
+        allowed_classifications(user["role"])
+    conn.executemany(
+        "INSERT OR IGNORE INTO users (user_id, display_name, role) "
+        "VALUES (:user_id, :display_name, :role)",
+        DEMO_USERS,
+    )
+
+
+def get_user(conn: sqlite3.Connection, user_id: str) -> dict | None:
+    """Return {user_id, display_name, role} for user_id, or None if there is no such user."""
+    row = conn.execute(
+        "SELECT user_id, display_name, role FROM users WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    return dict(row) if row else None
 
 
 def validate_classification(value: str, filename: str) -> str:
