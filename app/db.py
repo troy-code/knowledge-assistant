@@ -8,9 +8,13 @@ chunk's Chroma metadata.
 The users table maps a user_id to a role, and ROLE_CLASSIFICATIONS maps each
 role to the document classifications it may retrieve. Demo users are seeded
 whenever the database is opened.
+
+The audit_log table gets one row per /ask request (see app/main.py). It never
+stores API keys, request headers or answer text.
 """
 
 import csv
+import json
 import pathlib
 import sqlite3
 
@@ -57,6 +61,47 @@ CREATE TABLE IF NOT EXISTS users (
 """
 
 
+AUDIT_STATUSES = ("ok", "unauthorized", "upstream_error", "error")
+
+_CREATE_AUDIT_LOG_SQL = """
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    user_id TEXT,
+    role TEXT,
+    question TEXT NOT NULL,
+    status TEXT NOT NULL
+        CHECK (status IN ('ok', 'unauthorized', 'upstream_error', 'error')),
+    http_status INTEGER NOT NULL,
+    retrieved_sources TEXT,
+    num_chunks INTEGER,
+    model TEXT,
+    prompt_version TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    latency_ms INTEGER,
+    error_message TEXT
+)
+"""
+
+AUDIT_COLUMNS = (
+    "timestamp",
+    "user_id",
+    "role",
+    "question",
+    "status",
+    "http_status",
+    "retrieved_sources",
+    "num_chunks",
+    "model",
+    "prompt_version",
+    "input_tokens",
+    "output_tokens",
+    "latency_ms",
+    "error_message",
+)
+
+
 def connect(db_path: pathlib.Path | None = None) -> sqlite3.Connection:
     """Open the SQLite database, creating tables and seeding demo users if needed.
 
@@ -70,6 +115,7 @@ def connect(db_path: pathlib.Path | None = None) -> sqlite3.Connection:
     with conn:
         conn.execute(_CREATE_DOCUMENTS_SQL)
         conn.execute(_CREATE_USERS_SQL)
+        conn.execute(_CREATE_AUDIT_LOG_SQL)
         seed_demo_users(conn)
     return conn
 
@@ -100,6 +146,37 @@ def get_user(conn: sqlite3.Connection, user_id: str) -> dict | None:
         "SELECT user_id, display_name, role FROM users WHERE user_id = ?", (user_id,)
     ).fetchone()
     return dict(row) if row else None
+
+
+def write_audit(conn: sqlite3.Connection, entry: dict) -> None:
+    """Insert one audit_log row.
+
+    entry holds AUDIT_COLUMNS; missing keys are stored as NULL and unknown keys
+    raise ValueError, so callers can't accidentally log extra fields.
+    retrieved_sources, if not None, is a list of {"filename", "classification"}
+    dicts and is stored as JSON.
+    """
+    unknown = set(entry) - set(AUDIT_COLUMNS)
+    if unknown:
+        raise ValueError(f"Unknown audit fields: {', '.join(sorted(unknown))}")
+
+    row = {column: entry.get(column) for column in AUDIT_COLUMNS}
+    if row["retrieved_sources"] is not None:
+        row["retrieved_sources"] = json.dumps(row["retrieved_sources"])
+
+    columns = ", ".join(AUDIT_COLUMNS)
+    placeholders = ", ".join(f":{column}" for column in AUDIT_COLUMNS)
+    with conn:
+        conn.execute(f"INSERT INTO audit_log ({columns}) VALUES ({placeholders})", row)
+
+
+def get_audit_log(conn: sqlite3.Connection) -> list[dict]:
+    """Return every audit_log row, oldest first, with retrieved_sources decoded from JSON."""
+    rows = [dict(row) for row in conn.execute("SELECT * FROM audit_log ORDER BY id")]
+    for row in rows:
+        if row["retrieved_sources"] is not None:
+            row["retrieved_sources"] = json.loads(row["retrieved_sources"])
+    return rows
 
 
 def validate_classification(value: str, filename: str) -> str:

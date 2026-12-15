@@ -7,7 +7,7 @@ A small RAG (retrieval-augmented generation) app that answers questions over a f
 ```
 app/
   chunking.py    Pure functions: split markdown by heading, then into overlapping size-bounded chunks
-  db.py          SQLite store (data/app.db): documents (from manifest.csv), users, role -> classification mapping
+  db.py          SQLite store (data/app.db): documents (from manifest.csv), users, role -> classification mapping, audit_log
   ingest.py      `python -m app.ingest`: data/docs/*.md|*.txt -> chunks -> Chroma (upsert)
   retrieval.py   retrieve(question, allowed_classifications, top_k): filtered Chroma query, plain dicts
   search.py      `python -m app.search "question" --user ID`: CLI for inspecting retrieval alone
@@ -23,6 +23,7 @@ hello_claude.py  Standalone first Claude API call; not part of the app
 How the pieces connect:
 - Ingestion: `db.load_manifest` replaces the `documents` table from `manifest.csv` -> `load_documents` -> `chunk_document` (heading split, then 1000-char chunks with 150-char overlap) -> `collection.upsert` with ids `"{filename}::{chunk_index}"` and metadata `source`, `heading`, `chunk_index`, plus the document's `title`, `source_url`, `topic` and `classification`. Embeddings come from Chroma's default embedding function, at both ingest and query time.
 - Answering: `get_current_user` looks up `X-User-Id` in the `users` table (401 if missing or unknown) -> `db.allowed_classifications(role)` -> `retrieve` -> `format_documents` wraps chunks in numbered `<document index="N">` blocks -> `client.messages.create` with the system prompt from `prompts/` -> `AskResponse` (answer, sources with `source_url` and `classification`, user_id, role, model, prompt_version, token counts).
+- Auditing: every `/ask` request writes exactly one `audit_log` row from a `finally` block in `ask()`. That includes 401s, upstream errors, unexpected 500s, and 422s (through the `RequestValidationError` handler). Anthropic API errors become a 502 with a short reason, e.g. "Upstream model error: authentication failed".
 
 ## Running it
 
@@ -66,6 +67,7 @@ Ingestion upserts and never deletes. After removing or shortening a doc in `data
 - **Models:** the default model is set via `CLAUDE_MODEL` in `main.py`. Use current Claude model IDs (for example `claude-haiku-5-5`, `claude-sonnet-5-5`).
 - **Classification fails closed.** Valid values are exactly `public`, `internal` and `restricted` (`db.VALID_CLASSIFICATIONS`); anything else raises `ValueError` and nothing is written. A doc file missing from the manifest is ingested as `restricted` with a printed warning. Add every new doc to `manifest.csv`.
 - **Access control.** `db.ROLE_CLASSIFICATIONS` is the only place roles map to classifications (guest: public; analyst: public, internal; data_steward: all three). Roles come from the `users` table, never from the request. Filtering happens in the Chroma `where` clause inside `retrieve()`; never fetch unfiltered and drop chunks afterwards. `retrieve()` has no default for `allowed_classifications`, so every caller must decide access explicitly. Demo users (`guest_user`, `analyst_user`, `steward_user`) are seeded by `db.connect()`.
+- **Audit log rules.** Exactly one row per `/ask` request. Never store the API key, request headers or answer text. `db.write_audit` rejects unknown fields, and `record_audit` redacts key-like strings from `error_message`. A failed audit write is logged with `logger.exception` and must never fail the request. Inspect the log with `sqlite3 -header data/app.db "SELECT * FROM audit_log ORDER BY id DESC LIMIT 20;"`.
 - **Never commit** `.env`, `.venv/`, `data/chroma/` or `data/app.db`.
 
 ## Known gaps
