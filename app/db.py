@@ -9,8 +9,9 @@ The users table maps a user_id to a role, and ROLE_CLASSIFICATIONS maps each
 role to the document classifications it may retrieve. Demo users are seeded
 whenever the database is opened.
 
-The audit_log table gets one row per /ask request (see app/main.py). It never
-stores API keys, request headers or answer text.
+The audit_log table gets one row per request on every front end (see
+app/service.py), tagged with the channel it came through. It never stores API
+keys, request headers or answer text.
 """
 
 import csv
@@ -62,6 +63,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 
 AUDIT_STATUSES = ("ok", "unauthorized", "upstream_error", "error")
+AUDIT_CHANNELS = ("api", "mcp", "slack")
 
 _CREATE_AUDIT_LOG_SQL = """
 CREATE TABLE IF NOT EXISTS audit_log (
@@ -80,8 +82,15 @@ CREATE TABLE IF NOT EXISTS audit_log (
     input_tokens INTEGER,
     output_tokens INTEGER,
     latency_ms INTEGER,
-    error_message TEXT
+    error_message TEXT,
+    channel TEXT NOT NULL DEFAULT 'api' CHECK (channel IN ('api', 'mcp', 'slack'))
 )
+"""
+
+# Added to audit_log after it first shipped; see _migrate_audit_log.
+_ADD_AUDIT_CHANNEL_SQL = """
+ALTER TABLE audit_log
+ADD COLUMN channel TEXT NOT NULL DEFAULT 'api' CHECK (channel IN ('api', 'mcp', 'slack'))
 """
 
 AUDIT_COLUMNS = (
@@ -99,6 +108,7 @@ AUDIT_COLUMNS = (
     "output_tokens",
     "latency_ms",
     "error_message",
+    "channel",
 )
 
 
@@ -116,8 +126,20 @@ def connect(db_path: pathlib.Path | None = None) -> sqlite3.Connection:
         conn.execute(_CREATE_DOCUMENTS_SQL)
         conn.execute(_CREATE_USERS_SQL)
         conn.execute(_CREATE_AUDIT_LOG_SQL)
+        _migrate_audit_log(conn)
         seed_demo_users(conn)
     return conn
+
+
+def _migrate_audit_log(conn: sqlite3.Connection) -> None:
+    """Add audit_log.channel to databases created before it existed.
+
+    Runs only when the column is missing. Existing rows all came through the
+    HTTP API, so the column's 'api' default is correct for them.
+    """
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(audit_log)")}
+    if "channel" not in columns:
+        conn.execute(_ADD_AUDIT_CHANNEL_SQL)
 
 
 def allowed_classifications(role: str) -> list[str]:
@@ -168,6 +190,22 @@ def write_audit(conn: sqlite3.Connection, entry: dict) -> None:
     placeholders = ", ".join(f":{column}" for column in AUDIT_COLUMNS)
     with conn:
         conn.execute(f"INSERT INTO audit_log ({columns}) VALUES ({placeholders})", row)
+
+
+def list_documents(conn: sqlite3.Connection, classifications: list[str]) -> list[dict]:
+    """Return documents whose classification is in classifications, ordered by filename.
+
+    Filtering happens in the SQL query. An empty classifications list returns [].
+    """
+    if not classifications:
+        return []
+    placeholders = ", ".join("?" for _ in classifications)
+    rows = conn.execute(
+        "SELECT filename, title, source_url, topic, classification FROM documents "
+        f"WHERE classification IN ({placeholders}) ORDER BY filename",
+        list(classifications),
+    ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def get_audit_log(conn: sqlite3.Connection) -> list[dict]:

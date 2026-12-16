@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from app import db
@@ -84,3 +86,47 @@ def test_connect_seeds_demo_users(tmp_path):
     assert db.get_user(conn, "analyst_user")["role"] == "analyst"
     assert db.get_user(conn, "steward_user")["role"] == "data_steward"
     assert db.get_user(conn, "nobody") is None
+
+
+def test_migration_adds_channel_column_and_marks_existing_rows_api(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    # audit_log as it shipped before the channel column existed.
+    old.execute(
+        """
+        CREATE TABLE audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT NOT NULL, user_id TEXT, role TEXT, question TEXT NOT NULL,
+            status TEXT NOT NULL, http_status INTEGER NOT NULL, retrieved_sources TEXT,
+            num_chunks INTEGER, model TEXT, prompt_version TEXT, input_tokens INTEGER,
+            output_tokens INTEGER, latency_ms INTEGER, error_message TEXT
+        )
+        """
+    )
+    old.execute(
+        "INSERT INTO audit_log (timestamp, question, status, http_status) "
+        "VALUES ('2026-12-14T00:00:00+00:00', 'old question', 'ok', 200)"
+    )
+    old.commit()
+    old.close()
+
+    conn = db.connect(path)
+    db.write_audit(
+        conn,
+        {"timestamp": "t", "question": "new", "status": "ok", "http_status": 200, "channel": "mcp"},
+    )
+    conn.close()
+    # Opening again must not try to add the column a second time.
+    conn = db.connect(path)
+
+    rows = db.get_audit_log(conn)
+    assert [(r["question"], r["channel"]) for r in rows] == [("old question", "api"), ("new", "mcp")]
+
+
+def test_audit_channel_must_be_known(tmp_path):
+    conn = db.connect(tmp_path / "app.db")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.write_audit(
+            conn,
+            {"timestamp": "t", "question": "q", "status": "ok", "http_status": 200, "channel": "fax"},
+        )
