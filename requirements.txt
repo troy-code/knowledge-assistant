@@ -6,3 +6,4 @@ pydantic
 pytest
 httpx
 chromadb
+mcp>=2.3,<3
