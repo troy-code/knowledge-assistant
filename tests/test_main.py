@@ -8,15 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db
-from app.main import PROMPT_PATH, PROMPT_VERSION, app
+from app.main import app
+from app.service import PROMPT_PATH, PROMPT_VERSION
 
 ANALYST = {"X-User-Id": "analyst_user"}
-
-
-@pytest.fixture(autouse=True)
-def temp_db(tmp_path, monkeypatch):
-    """Point the app at a fresh SQLite DB (seeded with the demo users) for each test."""
-    monkeypatch.setattr(db, "DB_PATH", tmp_path / "app.db")
 
 
 def _mock_claude_response(text: str, model: str = "claude-haiku-5-5"):
@@ -54,8 +49,8 @@ def test_ask_returns_answer_and_sources_for_retrieved_chunks():
     mock_response = _mock_claude_response("RAG combines retrieval with generation [1].")
 
     with (
-        patch("app.main.retrieve", return_value=mock_chunks) as mock_retrieve,
-        patch("app.main.client.messages.create", return_value=mock_response) as mock_create,
+        patch("app.service.retrieve", return_value=mock_chunks) as mock_retrieve,
+        patch("app.service.client.messages.create", return_value=mock_response) as mock_create,
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "What is RAG?"}, headers=ANALYST)
@@ -110,8 +105,8 @@ def test_ask_loads_system_prompt_from_prompt_file():
     mock_response = _mock_claude_response("An answer.")
 
     with (
-        patch("app.main.retrieve", return_value=[]),
-        patch("app.main.client.messages.create", return_value=mock_response) as mock_create,
+        patch("app.service.retrieve", return_value=[]),
+        patch("app.service.client.messages.create", return_value=mock_response) as mock_create,
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "Anything?"}, headers=ANALYST)
@@ -129,8 +124,8 @@ def test_ask_with_no_retrieved_chunks_returns_empty_sources():
     mock_response = _mock_claude_response("I don’t know based on the available documents.")
 
     with (
-        patch("app.main.retrieve", return_value=[]) as mock_retrieve,
-        patch("app.main.client.messages.create", return_value=mock_response) as mock_create,
+        patch("app.service.retrieve", return_value=[]) as mock_retrieve,
+        patch("app.service.client.messages.create", return_value=mock_response) as mock_create,
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "What is the meaning of life?"}, headers=ANALYST)
@@ -158,8 +153,8 @@ def test_ask_returns_502_when_response_has_no_text_block():
     mock_response.stop_reason = "max_tokens"
 
     with (
-        patch("app.main.retrieve", return_value=[]),
-        patch("app.main.client.messages.create", return_value=mock_response),
+        patch("app.service.retrieve", return_value=[]),
+        patch("app.service.client.messages.create", return_value=mock_response),
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "What is RAG?"}, headers=ANALYST)
@@ -175,8 +170,8 @@ def test_ask_returns_502_when_response_has_no_text_block():
 )
 def test_ask_without_user_header_returns_401(headers):
     with (
-        patch("app.main.retrieve") as mock_retrieve,
-        patch("app.main.client.messages.create") as mock_create,
+        patch("app.service.retrieve") as mock_retrieve,
+        patch("app.service.client.messages.create") as mock_create,
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "What is RAG?"}, headers=headers)
@@ -188,8 +183,8 @@ def test_ask_without_user_header_returns_401(headers):
 
 def test_ask_with_unknown_user_returns_401():
     with (
-        patch("app.main.retrieve") as mock_retrieve,
-        patch("app.main.client.messages.create") as mock_create,
+        patch("app.service.retrieve") as mock_retrieve,
+        patch("app.service.client.messages.create") as mock_create,
     ):
         client = TestClient(app)
         resp = client.post(
@@ -214,8 +209,8 @@ def test_ask_retrieves_with_classifications_for_users_role(user_id, role, allowe
     mock_response = _mock_claude_response("An answer.")
 
     with (
-        patch("app.main.retrieve", return_value=[]) as mock_retrieve,
-        patch("app.main.client.messages.create", return_value=mock_response),
+        patch("app.service.retrieve", return_value=[]) as mock_retrieve,
+        patch("app.service.client.messages.create", return_value=mock_response),
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "Q?"}, headers={"X-User-Id": user_id})
@@ -230,8 +225,8 @@ def test_role_in_request_body_is_ignored():
     mock_response = _mock_claude_response("An answer.")
 
     with (
-        patch("app.main.retrieve", return_value=[]) as mock_retrieve,
-        patch("app.main.client.messages.create", return_value=mock_response),
+        patch("app.service.retrieve", return_value=[]) as mock_retrieve,
+        patch("app.service.client.messages.create", return_value=mock_response),
     ):
         client = TestClient(app)
         resp = client.post(
@@ -290,8 +285,8 @@ def test_successful_ask_writes_one_audit_row():
     mock_response = _mock_claude_response(answer)
 
     with (
-        patch("app.main.retrieve", return_value=AUDIT_CHUNKS),
-        patch("app.main.client.messages.create", return_value=mock_response),
+        patch("app.service.retrieve", return_value=AUDIT_CHUNKS),
+        patch("app.service.client.messages.create", return_value=mock_response),
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "What is RAG?"}, headers=ANALYST)
@@ -328,8 +323,8 @@ def test_successful_ask_writes_one_audit_row():
 )
 def test_unauthorized_ask_writes_unauthorized_audit_row(headers, expected_user_id):
     with (
-        patch("app.main.retrieve") as mock_retrieve,
-        patch("app.main.client.messages.create") as mock_create,
+        patch("app.service.retrieve") as mock_retrieve,
+        patch("app.service.client.messages.create") as mock_create,
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "What is RAG?"}, headers=headers)
@@ -355,8 +350,8 @@ def test_anthropic_auth_error_returns_502_and_logs_upstream_error(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", fake_key)
 
     with (
-        patch("app.main.retrieve", return_value=AUDIT_CHUNKS),
-        patch("app.main.client.messages.create", side_effect=_auth_error()),
+        patch("app.service.retrieve", return_value=AUDIT_CHUNKS),
+        patch("app.service.client.messages.create", side_effect=_auth_error()),
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "What is RAG?"}, headers=ANALYST)
@@ -389,8 +384,8 @@ def test_api_key_in_upstream_error_is_redacted_from_audit_log(monkeypatch):
     )
 
     with (
-        patch("app.main.retrieve", return_value=[]),
-        patch("app.main.client.messages.create", side_effect=leaky_error),
+        patch("app.service.retrieve", return_value=[]),
+        patch("app.service.client.messages.create", side_effect=leaky_error),
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "Q?"}, headers=ANALYST)
@@ -408,8 +403,8 @@ def test_no_text_block_is_logged_as_upstream_error():
     mock_response.stop_reason = "max_tokens"
 
     with (
-        patch("app.main.retrieve", return_value=[]),
-        patch("app.main.client.messages.create", return_value=mock_response),
+        patch("app.service.retrieve", return_value=[]),
+        patch("app.service.client.messages.create", return_value=mock_response),
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "Q?"}, headers=ANALYST)
@@ -425,8 +420,8 @@ def test_no_text_block_is_logged_as_upstream_error():
 
 def test_unexpected_failure_returns_500_and_logs_error():
     with (
-        patch("app.main.retrieve", side_effect=RuntimeError("chroma exploded")),
-        patch("app.main.client.messages.create") as mock_create,
+        patch("app.service.retrieve", side_effect=RuntimeError("chroma exploded")),
+        patch("app.service.client.messages.create") as mock_create,
     ):
         client = TestClient(app, raise_server_exceptions=False)
         resp = client.post("/ask", json={"question": "Q?"}, headers=ANALYST)
@@ -456,10 +451,10 @@ def test_audit_write_failure_does_not_break_request(caplog):
     mock_response = _mock_claude_response("An answer.")
 
     with (
-        patch("app.main.retrieve", return_value=[]),
-        patch("app.main.client.messages.create", return_value=mock_response),
-        patch("app.main.db.write_audit", side_effect=RuntimeError("disk full")),
-        caplog.at_level(logging.ERROR, logger="app.main"),
+        patch("app.service.retrieve", return_value=[]),
+        patch("app.service.client.messages.create", return_value=mock_response),
+        patch("app.service.db.write_audit", side_effect=RuntimeError("disk full")),
+        caplog.at_level(logging.ERROR, logger="app.service"),
     ):
         client = TestClient(app)
         resp = client.post("/ask", json={"question": "Q?"}, headers=ANALYST)
