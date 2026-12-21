@@ -6,5 +6,6 @@ pydantic
 pytest
 httpx
 chromadb
+tokenizers<1  # chromadb's embedding model breaks with tokenizers 1.0
 mcp>=2.3,<3
 slack-bolt>=1.31,<2
