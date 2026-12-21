@@ -27,12 +27,18 @@ CHUNK_SIZE = 1000
 OVERLAP = 150
 
 DOC_EXTENSIONS = {".md", ".txt"}
+# Licensing information about the docs, not a doc to search.
+ATTRIBUTION_FILENAME = "ATTRIBUTION.md"
 
 
 def load_documents(docs_dir: pathlib.Path) -> list[tuple[str, str]]:
-    """Return (filename, text) pairs for every .md/.txt file in docs_dir."""
+    """Return (filename, text) pairs for every .md/.txt file in docs_dir except ATTRIBUTION.md."""
     paths = sorted(
-        p for p in docs_dir.iterdir() if p.is_file() and p.suffix.lower() in DOC_EXTENSIONS
+        p
+        for p in docs_dir.iterdir()
+        if p.is_file()
+        and p.suffix.lower() in DOC_EXTENSIONS
+        and p.name != ATTRIBUTION_FILENAME
     )
     return [(p.name, p.read_text(encoding="utf-8")) for p in paths]
 

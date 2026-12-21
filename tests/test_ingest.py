@@ -1,4 +1,4 @@
-from app.ingest import build_chunk_records
+from app.ingest import build_chunk_records, load_documents
 
 
 def test_file_missing_from_manifest_defaults_to_restricted(capsys):
@@ -49,3 +49,10 @@ def test_every_chunk_of_a_document_carries_its_manifest_metadata():
         assert meta["source_url"] == "https://example.com/long"
         assert meta["topic"] == "data-platform"
         assert meta["classification"] == "internal"
+
+
+def test_attribution_file_is_not_ingested(tmp_path):
+    (tmp_path / "ATTRIBUTION.md").write_text("license", encoding="utf-8")
+    (tmp_path / "doc.md").write_text("body", encoding="utf-8")
+
+    assert load_documents(tmp_path) == [("doc.md", "body")]

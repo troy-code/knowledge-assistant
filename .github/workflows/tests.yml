@@ -1,0 +1,25 @@
+name: Tests
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      # The retrieval integration test uses Chroma's local embedding model.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/chroma
+          key: chroma-onnx-all-MiniLM-L6-v2
+      - run: pip install -r requirements.txt
+      # No API keys on purpose: tests mock Claude and Slack.
+      - run: python -m pytest -q

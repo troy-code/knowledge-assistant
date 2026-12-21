@@ -20,11 +20,14 @@ app/
   slack_format.py  Pure functions: markdown -> Slack mrkdwn, source links, message splitting
   slack_admin.py `python -m app.slack_admin link|list`: CLI linking Slack user IDs to app users
 data/docs/       Source handbook pages (markdown) + manifest.csv (title, URL, topic, classification)
+                 + ATTRIBUTION.md (license; skipped by ingestion)
 data/chroma/     Persistent Chroma store (gitignored; rebuilt by ingestion)
 data/app.db      SQLite document metadata (gitignored; rebuilt by ingestion)
 prompts/         System prompts, versioned by filename (answer_v1.txt)
 tests/           pytest suite + test_questions.txt (manual questions with expected behavior)
-hello_claude.py  Standalone first Claude API call; not part of the app
+examples/        hello_claude.py: standalone first Claude API call; not part of the app
+slack/           manifest.json: Slack app configuration (scopes, events, Socket Mode)
+.github/         CI: runs pytest on every push, with no API keys
 ```
 
 How the pieces connect:
@@ -43,7 +46,7 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# .env in the project root (gitignored, never commit it)
+# .env in the project root (gitignored, never commit it); copy .env.example to start
 ANTHROPIC_API_KEY=...
 CLAUDE_MODEL=claude-haiku-5-5   # optional; this is the default
 SLACK_BOT_TOKEN=xoxb-...        # Slack bot only
@@ -76,7 +79,7 @@ python -m app.slack_bot
 python -m pytest -q
 ```
 
-The Slack app needs Socket Mode on, bot scopes `app_mentions:read`, `chat:write` and `im:history`, bot events `app_mention` and `message.im`, and the App Home messages tab enabled for DMs.
+Create the Slack app from `slack/manifest.json`; keep that file in sync if the bot's scopes or events change. It has Socket Mode on, bot scopes `app_mentions:read`, `chat:write` and `im:history`, bot events `app_mention` and `message.im`, and the App Home messages tab enabled for DMs.
 
 Ingestion upserts and never deletes. After removing or shortening a doc in `data/docs/`, delete `data/chroma/` and re-run `python -m app.ingest` so stale chunks don't linger.
 
