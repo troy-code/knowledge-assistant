@@ -71,7 +71,9 @@ def ask(
     call, including 401s, upstream errors and unexpected failures.
     """
     try:
-        result = service.ask(x_user_id, request.question, channel="api")
+        result = service.ask(
+            x_user_id, request.question, channel="api", audience=service.AUDIENCE_PRIVATE
+        )
     except service.ServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return AskResponse(**result)

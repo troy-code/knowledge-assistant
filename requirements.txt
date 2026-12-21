@@ -7,3 +7,4 @@ pytest
 httpx
 chromadb
 mcp>=2.3,<3
+slack-bolt>=1.31,<2

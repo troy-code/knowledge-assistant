@@ -7,7 +7,11 @@ chunk's Chroma metadata.
 
 The users table maps a user_id to a role, and ROLE_CLASSIFICATIONS maps each
 role to the document classifications it may retrieve. Demo users are seeded
-whenever the database is opened.
+whenever the database is opened. effective_classifications narrows a role's
+access when other people will see the answer.
+
+The slack_users table links a Slack user ID to a user_id (see
+app/slack_admin.py).
 
 The audit_log table gets one row per request on every front end (see
 app/service.py), tagged with the channel it came through. It never stores API
@@ -36,6 +40,12 @@ ROLE_CLASSIFICATIONS: dict[str, tuple[str, ...]] = {
     "data_steward": ("public", "internal", "restricted"),
 }
 
+# Who will see an answer: only the person who asked, or other people as well.
+AUDIENCE_PRIVATE = "private"
+AUDIENCE_SHARED = "shared"
+
+SHARED_AUDIENCE_CLASSIFICATIONS = ("public",)
+
 DEMO_USERS = (
     {"user_id": "guest_user", "display_name": "Guest User", "role": "guest"},
     {"user_id": "analyst_user", "display_name": "Analyst User", "role": "analyst"},
@@ -61,6 +71,12 @@ CREATE TABLE IF NOT EXISTS users (
 )
 """
 
+_CREATE_SLACK_USERS_SQL = """
+CREATE TABLE IF NOT EXISTS slack_users (
+    slack_user_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users (user_id)
+)
+"""
 
 AUDIT_STATUSES = ("ok", "unauthorized", "upstream_error", "error")
 AUDIT_CHANNELS = ("api", "mcp", "slack")
@@ -83,7 +99,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
     output_tokens INTEGER,
     latency_ms INTEGER,
     error_message TEXT,
-    channel TEXT NOT NULL DEFAULT 'api' CHECK (channel IN ('api', 'mcp', 'slack'))
+    channel TEXT NOT NULL DEFAULT 'api' CHECK (channel IN ('api', 'mcp', 'slack')),
+    access_level TEXT
 )
 """
 
@@ -92,6 +109,7 @@ _ADD_AUDIT_CHANNEL_SQL = """
 ALTER TABLE audit_log
 ADD COLUMN channel TEXT NOT NULL DEFAULT 'api' CHECK (channel IN ('api', 'mcp', 'slack'))
 """
+_ADD_AUDIT_ACCESS_LEVEL_SQL = "ALTER TABLE audit_log ADD COLUMN access_level TEXT"
 
 AUDIT_COLUMNS = (
     "timestamp",
@@ -109,6 +127,7 @@ AUDIT_COLUMNS = (
     "latency_ms",
     "error_message",
     "channel",
+    "access_level",
 )
 
 
@@ -125,6 +144,7 @@ def connect(db_path: pathlib.Path | None = None) -> sqlite3.Connection:
     with conn:
         conn.execute(_CREATE_DOCUMENTS_SQL)
         conn.execute(_CREATE_USERS_SQL)
+        conn.execute(_CREATE_SLACK_USERS_SQL)
         conn.execute(_CREATE_AUDIT_LOG_SQL)
         _migrate_audit_log(conn)
         seed_demo_users(conn)
@@ -132,14 +152,17 @@ def connect(db_path: pathlib.Path | None = None) -> sqlite3.Connection:
 
 
 def _migrate_audit_log(conn: sqlite3.Connection) -> None:
-    """Add audit_log.channel to databases created before it existed.
+    """Add audit_log columns to databases created before they existed.
 
-    Runs only when the column is missing. Existing rows all came through the
-    HTTP API, so the column's 'api' default is correct for them.
+    Each runs only when its column is missing. Rows older than channel all came
+    through the HTTP API, so its 'api' default is correct for them. Rows older
+    than access_level keep NULL, meaning "not recorded".
     """
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(audit_log)")}
     if "channel" not in columns:
         conn.execute(_ADD_AUDIT_CHANNEL_SQL)
+    if "access_level" not in columns:
+        conn.execute(_ADD_AUDIT_ACCESS_LEVEL_SQL)
 
 
 def allowed_classifications(role: str) -> list[str]:
@@ -149,6 +172,26 @@ def allowed_classifications(role: str) -> list[str]:
             f"Unknown role {role!r}; expected one of {', '.join(ROLE_CLASSIFICATIONS)}"
         )
     return list(ROLE_CLASSIFICATIONS[role])
+
+
+def effective_classifications(role: str, audience: str) -> list[str]:
+    """Return the classifications that may be used to answer role for audience.
+
+    Raises ValueError for an unknown role or audience, so a mistake gives no access.
+    """
+    # The audience rule: an answer may only use documents that everyone who will
+    # see it is allowed to read. In a private conversation (the API, MCP, a Slack
+    # direct message) that's the asker alone, so their role decides. In a Slack
+    # channel everyone sees the reply, including people with less access than the
+    # asker and people who join later, so only public documents are used, whoever
+    # asks. Otherwise a data steward's question would leak restricted text to the
+    # whole channel. This is the only place the rule is applied.
+    allowed = allowed_classifications(role)
+    if audience == AUDIENCE_PRIVATE:
+        return allowed
+    if audience == AUDIENCE_SHARED:
+        return [c for c in allowed if c in SHARED_AUDIENCE_CLASSIFICATIONS]
+    raise ValueError(f"Unknown audience {audience!r}")
 
 
 def seed_demo_users(conn: sqlite3.Connection) -> None:
@@ -168,6 +211,40 @@ def get_user(conn: sqlite3.Connection, user_id: str) -> dict | None:
         "SELECT user_id, display_name, role FROM users WHERE user_id = ?", (user_id,)
     ).fetchone()
     return dict(row) if row else None
+
+
+def link_slack_user(conn: sqlite3.Connection, slack_user_id: str, user_id: str) -> None:
+    """Link slack_user_id to user_id, replacing any existing link.
+
+    Raises ValueError if user_id isn't in the users table.
+    """
+    if get_user(conn, user_id) is None:
+        raise ValueError(f"Unknown user_id {user_id!r}")
+    with conn:
+        conn.execute(
+            "INSERT INTO slack_users (slack_user_id, user_id) VALUES (?, ?) "
+            "ON CONFLICT (slack_user_id) DO UPDATE SET user_id = excluded.user_id",
+            (slack_user_id, user_id),
+        )
+
+
+def get_user_by_slack_id(conn: sqlite3.Connection, slack_user_id: str) -> dict | None:
+    """Return the user row linked to slack_user_id, or None if it isn't linked."""
+    row = conn.execute(
+        "SELECT u.user_id, u.display_name, u.role FROM slack_users s "
+        "JOIN users u ON u.user_id = s.user_id WHERE s.slack_user_id = ?",
+        (slack_user_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def list_slack_users(conn: sqlite3.Connection) -> list[dict]:
+    """Return {slack_user_id, user_id, role} for every link, ordered by slack_user_id."""
+    rows = conn.execute(
+        "SELECT s.slack_user_id, s.user_id, u.role FROM slack_users s "
+        "LEFT JOIN users u ON u.user_id = s.user_id ORDER BY s.slack_user_id"
+    ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def write_audit(conn: sqlite3.Connection, entry: dict) -> None:

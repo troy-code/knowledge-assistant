@@ -21,6 +21,7 @@ from anthropic import Anthropic
 from dotenv import load_dotenv
 
 from app import db
+from app.db import AUDIENCE_PRIVATE, AUDIENCE_SHARED  # noqa: F401  (for front ends)
 from app.retrieval import retrieve
 
 BASE_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -41,13 +42,14 @@ PROMPT_PATH = BASE_DIR / "prompts" / f"{PROMPT_VERSION}.txt"
 SYSTEM_PROMPT = PROMPT_PATH.read_text(encoding="utf-8")
 
 ERROR_MESSAGE_MAX_CHARS = 500
-_API_KEY_RE = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
+# Anthropic API keys and Slack tokens (xoxb-, xapp-, ...).
+_SECRET_RE = re.compile(r"(?:sk-ant-|xox[a-z]-|xapp-)[A-Za-z0-9_-]+")
 
 # Where each channel gets the caller's identity, for "missing identity" errors.
 IDENTITY_SOURCES = {
     "api": "X-User-Id header",
     "mcp": "KA_USER_ID environment variable",
-    "slack": "Slack user mapping",
+    "slack": "Slack user ID",
 }
 
 # Checked in order, so subclasses (e.g. APITimeoutError) come before their bases.
@@ -92,8 +94,8 @@ def utc_now() -> str:
 
 
 def redact(text: str) -> str:
-    """Remove anything that looks like an Anthropic API key, including the configured one."""
-    text = _API_KEY_RE.sub("[REDACTED]", text)
+    """Remove anything that looks like an Anthropic key or Slack token, plus the configured key."""
+    text = _SECRET_RE.sub("[REDACTED]", text)
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if api_key:
         text = text.replace(api_key, "[REDACTED]")
@@ -150,7 +152,9 @@ def audited(channel: str, user_id: str | None, question: str) -> Iterator[dict]:
     audit: dict = {
         "timestamp": utc_now(),
         "channel": channel,
-        # For an unknown user this is the claimed id; role stays NULL.
+        # The claimed id, replaced by the app user_id once the caller is known.
+        # For an unknown user it stays as claimed (a Slack ID on the slack
+        # channel) and role stays NULL.
         "user_id": user_id or None,
         "question": question,
         "status": "error",
@@ -189,20 +193,39 @@ def audited(channel: str, user_id: str | None, question: str) -> Iterator[dict]:
 def get_user(user_id: str | None, channel: str) -> dict:
     """Return the user row for user_id; raise UnauthorizedError if missing or unknown.
 
-    The role always comes from the users table, never from the caller.
+    On the slack channel user_id is a Slack user ID, resolved through the
+    slack_users table; on the others it's an app user_id. The role always comes
+    from the users table, never from the caller.
     """
     if not user_id:
         raise UnauthorizedError(f"Missing {IDENTITY_SOURCES[channel]}")
 
     conn = db.connect()
     try:
-        user = db.get_user(conn, user_id)
+        if channel == "slack":
+            user = db.get_user_by_slack_id(conn, user_id)
+        else:
+            user = db.get_user(conn, user_id)
     finally:
         conn.close()
 
     if user is None:
-        raise UnauthorizedError("Unknown user")
+        raise UnauthorizedError(
+            "Slack user is not linked to an account" if channel == "slack" else "Unknown user"
+        )
     return user
+
+
+def _authorize(
+    audit: dict, user_id: str | None, channel: str, audience: str
+) -> tuple[dict, list[str]]:
+    """Return (user, classifications they may use for audience), recording both in audit."""
+    user = get_user(user_id, channel)
+    audit["user_id"] = user["user_id"]
+    audit["role"] = user["role"]
+    allowed = db.effective_classifications(user["role"], audience)
+    audit["access_level"] = ",".join(allowed)
+    return user, allowed
 
 
 def _record_sources(audit: dict, chunks: list[dict]) -> None:
@@ -236,8 +259,12 @@ def format_documents(chunks: list[dict]) -> str:
     return "\n".join(blocks)
 
 
-def ask(user_id: str | None, question: str, channel: str) -> dict:
-    """Answer question for user_id from the documents their role may see.
+def ask(user_id: str | None, question: str, channel: str, audience: str) -> dict:
+    """Answer question for user_id from the documents their role and audience allow.
+
+    audience says who will see the answer (db.AUDIENCE_PRIVATE or
+    db.AUDIENCE_SHARED; see db.effective_classifications). It has no default,
+    so every front end has to decide.
 
     Returns {answer, sources, user_id, role, model, prompt_version,
     input_tokens, output_tokens}, where each source is {index, filename,
@@ -245,10 +272,7 @@ def ask(user_id: str | None, question: str, channel: str) -> dict:
     UnauthorizedError or UpstreamError; writes exactly one audit row either way.
     """
     with audited(channel, user_id, question) as audit:
-        user = get_user(user_id, channel)
-        audit["role"] = user["role"]
-
-        allowed = db.allowed_classifications(user["role"])
+        user, allowed = _authorize(audit, user_id, channel, audience)
         chunks = retrieve(question, allowed, top_k=TOP_K)
         _record_sources(audit, chunks)
 
@@ -310,10 +334,7 @@ def search(user_id: str | None, query: str, top_k: int, channel: str) -> dict:
         if top_k < 1:
             raise ServiceError(f"top_k must be at least 1, got {top_k}")
 
-        user = get_user(user_id, channel)
-        audit["role"] = user["role"]
-
-        allowed = db.allowed_classifications(user["role"])
+        user, allowed = _authorize(audit, user_id, channel, AUDIENCE_PRIVATE)
         chunks = retrieve(query, allowed, top_k=top_k)
         _record_sources(audit, chunks)
 
@@ -349,12 +370,11 @@ def list_documents(user_id: str | None, channel: str) -> dict:
     writes exactly one audit row either way.
     """
     with audited(channel, user_id, LIST_DOCUMENTS_QUESTION) as audit:
-        user = get_user(user_id, channel)
-        audit["role"] = user["role"]
+        user, allowed = _authorize(audit, user_id, channel, AUDIENCE_PRIVATE)
 
         conn = db.connect()
         try:
-            documents = db.list_documents(conn, db.allowed_classifications(user["role"]))
+            documents = db.list_documents(conn, allowed)
         finally:
             conn.close()
         audit["retrieved_sources"] = [

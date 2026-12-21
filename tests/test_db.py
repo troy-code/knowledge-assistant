@@ -130,3 +130,30 @@ def test_audit_channel_must_be_known(tmp_path):
             conn,
             {"timestamp": "t", "question": "q", "status": "ok", "http_status": 200, "channel": "fax"},
         )
+
+
+def test_migration_adds_access_level_and_leaves_existing_rows_null(tmp_path):
+    path = tmp_path / "old.db"
+    conn = db.connect(path)
+    conn.execute("ALTER TABLE audit_log DROP COLUMN access_level")
+    conn.execute(
+        "INSERT INTO audit_log (timestamp, question, status, http_status, channel) "
+        "VALUES ('t', 'old', 'ok', 200, 'mcp')"
+    )
+    conn.commit()
+    conn.close()
+
+    rows = db.get_audit_log(db.connect(path))
+
+    assert [(r["question"], r["channel"], r["access_level"]) for r in rows] == [("old", "mcp", None)]
+
+
+@pytest.mark.parametrize("role", db.ROLE_CLASSIFICATIONS)
+def test_shared_audience_gets_public_only_whatever_the_role(role):
+    assert db.effective_classifications(role, db.AUDIENCE_SHARED) == ["public"]
+    assert db.effective_classifications(role, db.AUDIENCE_PRIVATE) == db.allowed_classifications(role)
+
+
+def test_unknown_audience_is_rejected():
+    with pytest.raises(ValueError, match="everyone"):
+        db.effective_classifications("data_steward", "everyone")

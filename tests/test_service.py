@@ -68,7 +68,7 @@ def test_ask_filters_retrieval_by_users_role(user_id, role, allowed):
         response.usage.output_tokens = 1
         response.content = []  # no text block: stops with an UpstreamError after retrieval
         with pytest.raises(service.UpstreamError):
-            service.ask(user_id, "anything", channel="api")
+            service.ask(user_id, "anything", channel="api", audience="private")
 
     mock_retrieve.assert_called_once_with("anything", allowed, top_k=service.TOP_K)
 
